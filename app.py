@@ -206,10 +206,10 @@ with st.sidebar:
     if not symbol:
         st.info("Choose a quick-pick market and stock, or search for a company above.")
         st.stop()
-    period_label = st.selectbox("Chart History", ["1 Day", "5 Days", "1 Month", "3 Months", "6 Months", "1 Year", "2 Years"], index=2)
+    period_label = st.selectbox("Chart History", ["1 Day (Intraday)", "5 Days", "1 Month", "3 Months", "6 Months", "1 Year", "2 Years"], index=0)
     period_interval = {
-        "1 Day": ("1d", "5m"),
-        "5 Days": ("5d", "15m"),
+        "1 Day (Intraday)": ("1d", "1m"),
+        "5 Days": ("5d", "5m"),
         "1 Month": ("1mo", "1d"),
         "3 Months": ("3mo", "1d"),
         "6 Months": ("6mo", "1d"),
@@ -217,7 +217,7 @@ with st.sidebar:
         "2 Years": ("2y", "1d"),
     }
     period, interval = period_interval[period_label]
-    st.caption("Auto-refresh: every 15 seconds")
+    st.caption("Auto-refresh: every 15 seconds · Default chart: 1-minute candles")
     st.caption("Data source: Yahoo Finance search and market data (coverage and delays vary by exchange).")
 
 currency = "INR" if market == "India" else "USD"
@@ -256,7 +256,7 @@ c4.metric("Volume", f"{int(last['Volume']):,}" if pd.notna(last["Volume"]) else 
 st.markdown("---")
 left, right = st.columns([2.25, 1])
 with left:
-    st.subheader("🕯️ Candlestick Chart")
+    st.subheader("🕯️ Moving Intraday Candlestick Chart")\n    st.caption("Chart refreshes every 15 seconds when fresh market data is available. Candles move only when the data provider publishes new prices; outside market hours or during delayed data, the chart may stay still.")
     fig = go.Figure()
     fig.add_trace(go.Candlestick(
         x=history.index,
@@ -271,7 +271,7 @@ with left:
     fig.update_layout(
         template="plotly_dark", height=570, margin=dict(l=10, r=10, t=35, b=10),
         paper_bgcolor="#080d18", plot_bgcolor="#080d18",
-        xaxis_rangeslider_visible=False, legend=dict(orientation="h", y=1.02, x=0),
+        xaxis_rangeslider_visible=False, uirevision=symbol + period_label, legend=dict(orientation="h", y=1.02, x=0),
         xaxis_title="Date / Time", yaxis_title=f"Price ({currency})",
     )
     fig.update_xaxes(showgrid=True, gridcolor="#1c2a40")
