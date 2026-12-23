@@ -4,24 +4,23 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
-from datetime import datetime
 from streamlit_autorefresh import st_autorefresh
 
-# =========================================
-# TAPINU PRO - GLOBAL STOCK MARKET
-# =========================================
+# =====================================================
+# PAGE SETTINGS
+# =====================================================
 
 st.set_page_config(
-    page_title="TAPINU PRO",
+    page_title="STOCK MARKET PRICE PREDICTION",
     page_icon="📈",
     layout="wide"
 )
 
-st_autorefresh(interval=15000, key="refresh")
+st_autorefresh(interval=15000, key="stock_refresh")
 
-# =========================================
+# =====================================================
 # DESIGN
-# =========================================
+# =====================================================
 
 st.markdown("""
 <style>
@@ -32,64 +31,78 @@ st.markdown("""
 [data-testid="stSidebar"] {
     background-color: #101827;
 }
-.block-container {
-    padding-top: 1.5rem;
+h1, h2, h3 {
+    color: #00ff88;
 }
-.metric-box {
+div[data-testid="stMetric"] {
     background: #111c2e;
-    border: 1px solid #26364f;
     padding: 15px;
-    border-radius: 12px;
+    border-radius: 10px;
+    border: 1px solid #26364d;
 }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("📈 TAPINU PRO")
-st.caption("GLOBAL STOCK MARKET MONITOR | AI-ASSISTED ANALYSIS")
+# =====================================================
+# HEADER
+# =====================================================
 
-# =========================================
-# STOCK LISTS
-# =========================================
+st.title("📈 STOCK MARKET PRICE PREDICTION")
+st.caption(
+    "GLOBAL STOCK MARKET DASHBOARD | INDIA & USA | "
+    "AUTO REFRESH EVERY 15 SECONDS"
+)
+
+st.divider()
+
+# =====================================================
+# STOCK LIST
+# =====================================================
 
 INDIA_STOCKS = {
-    "Reliance": "RELIANCE.NS",
+    "Reliance Industries": "RELIANCE.NS",
     "TCS": "TCS.NS",
     "Infosys": "INFY.NS",
     "HDFC Bank": "HDFCBANK.NS",
     "ICICI Bank": "ICICIBANK.NS",
-    "SBI": "SBIN.NS",
+    "State Bank of India": "SBIN.NS",
     "Wipro": "WIPRO.NS",
     "ITC": "ITC.NS",
-    "Tata Motors PV": "TMPV.NS",
-    "Tata Motors CV": "TMCV.NS",
-    "Tata Steel": "TATASTEEL.NS",
-    "Maruti Suzuki": "MARUTI.NS",
-    "Adani Enterprises": "ADANIENT.NS",
+    "Larsen & Toubro": "LT.NS",
     "Bharti Airtel": "BHARTIARTL.NS",
-    "Axis Bank": "AXISBANK.NS"
+    "Tata Motors Passenger Vehicles": "TMPV.NS",
+    "Tata Motors Commercial Vehicles": "TMCV.NS",
+    "Tata Steel": "TATASTEEL.NS",
+    "Adani Enterprises": "ADANIENT.NS",
+    "Eternal": "ETERNAL.NS",
+    "Axis Bank": "AXISBANK.NS",
+    "Maruti Suzuki": "MARUTI.NS",
+    "Bajaj Finance": "BAJFINANCE.NS"
 }
 
 USA_STOCKS = {
     "Apple": "AAPL",
     "Microsoft": "MSFT",
     "NVIDIA": "NVDA",
-    "Tesla": "TSLA",
     "Amazon": "AMZN",
+    "Tesla": "TSLA",
     "Google": "GOOGL",
     "Meta": "META",
     "Netflix": "NFLX",
-    "AMD": "AMD",
     "Intel": "INTC",
-    "Walmart": "WMT"
+    "AMD": "AMD",
+    "Walmart": "WMT",
+    "Coca-Cola": "KO",
+    "PayPal": "PYPL",
+    "Adobe": "ADBE"
 }
 
-# =========================================
-# GLOBAL STOCK SEARCH
-# =========================================
+# =====================================================
+# STOCK SEARCH
+# =====================================================
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=10)
 def search_stocks(query):
-
     try:
         result = yf.Search(
             query,
@@ -97,180 +110,259 @@ def search_stocks(query):
             news_count=0
         )
 
-        choices = {}
+        stocks = {}
 
         for item in result.quotes:
-
             symbol = item.get("symbol")
+            name = (
+                item.get("longname")
+                or item.get("shortname")
+                or symbol
+            )
 
             if symbol:
+                stocks[f"{name} ({symbol})"] = symbol
 
-                name = (
-                    item.get("shortname")
-                    or item.get("longname")
-                    or symbol
-                )
-
-                choices[f"{name} ({symbol})"] = symbol
-
-        return choices
+        return stocks
 
     except Exception:
         return {}
 
-# =========================================
+
+# =====================================================
 # GET STOCK DATA
-# =========================================
+# =====================================================
 
-@st.cache_data(ttl=30)
+@st.cache_data(ttl=10)
 def get_stock_data(symbol, period, interval):
-
     try:
-
-        stock = yf.Ticker(symbol)
-
-        data = stock.history(
+        data = yf.Ticker(symbol).history(
             period=period,
             interval=interval,
-            auto_adjust=False
+            auto_adjust=True
         )
 
         if data.empty:
             return pd.DataFrame()
 
-        data = data.dropna(subset=["Close"])
-
-        return data
+        return data.dropna(subset=["Close"])
 
     except Exception:
         return pd.DataFrame()
 
-# =========================================
+
+# =====================================================
 # TECHNICAL INDICATORS
-# =========================================
+# =====================================================
 
 def calculate_indicators(data):
 
-    df = data.copy()
+    data = data.copy()
 
-    close = df["Close"]
+    data["SMA20"] = data["Close"].rolling(20).mean()
+    data["SMA50"] = data["Close"].rolling(50).mean()
 
-    df["SMA20"] = close.rolling(20).mean()
-
-    df["SMA50"] = close.rolling(50).mean()
-
-    df["EMA20"] = close.ewm(
+    data["EMA20"] = data["Close"].ewm(
         span=20,
         adjust=False
     ).mean()
 
-    delta = close.diff()
+    delta = data["Close"].diff()
 
-    gain = delta.clip(lower=0).rolling(14).mean()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
 
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    avg_gain = gain.rolling(14).mean()
+    avg_loss = loss.rolling(14).mean()
 
-    rs = gain / loss.replace(0, np.nan)
+    rs = avg_gain / avg_loss.replace(0, np.nan)
 
-    df["RSI"] = 100 - (100 / (1 + rs))
+    data["RSI"] = 100 - (100 / (1 + rs))
 
-    ema12 = close.ewm(span=12).mean()
+    data["RSI"] = data["RSI"].fillna(50)
 
-    ema26 = close.ewm(span=26).mean()
-
-    df["MACD"] = ema12 - ema26
-
-    df["MACD_SIGNAL"] = df["MACD"].ewm(
-        span=9
+    ema12 = data["Close"].ewm(
+        span=12,
+        adjust=False
     ).mean()
 
-    return df
+    ema26 = data["Close"].ewm(
+        span=26,
+        adjust=False
+    ).mean()
 
-# =========================================
+    data["MACD"] = ema12 - ema26
+
+    data["MACD_SIGNAL"] = data["MACD"].ewm(
+        span=9,
+        adjust=False
+    ).mean()
+
+    return data
+
+
+# =====================================================
+# BUY HOLD SELL SIGNAL
+# =====================================================
+
+def get_trading_signal(data):
+
+    latest = data.iloc[-1]
+
+    score = 0
+
+    if latest["Close"] > latest["EMA20"]:
+        score += 1
+    else:
+        score -= 1
+
+    if latest["Close"] > latest["SMA20"]:
+        score += 1
+    else:
+        score -= 1
+
+    if latest["MACD"] > latest["MACD_SIGNAL"]:
+        score += 1
+    else:
+        score -= 1
+
+    if 50 < latest["RSI"] < 70:
+        score += 1
+
+    elif latest["RSI"] < 30:
+        score += 1
+
+    elif latest["RSI"] > 70:
+        score -= 1
+
+    elif latest["RSI"] < 50:
+        score -= 1
+
+    if score >= 2:
+        signal = "BUY"
+        reason = "Positive technical trend"
+        color = "green"
+
+    elif score <= -2:
+        signal = "SELL"
+        reason = "Negative technical trend"
+        color = "red"
+
+    else:
+        signal = "HOLD"
+        reason = "Mixed indicators - wait and watch"
+        color = "orange"
+
+    return signal, score, reason, color
+
+
+# =====================================================
+# RISK MANAGEMENT CALCULATION
+# =====================================================
+
+def calculate_risk(data, signal):
+
+    latest = data.iloc[-1]
+    entry = float(latest["Close"])
+
+    high_low = data["High"] - data["Low"]
+    high_close = abs(data["High"] - data["Close"].shift())
+    low_close = abs(data["Low"] - data["Close"].shift())
+
+    true_range = pd.concat(
+        [high_low, high_close, low_close],
+        axis=1
+    ).max(axis=1)
+
+    atr = true_range.rolling(14).mean().iloc[-1]
+
+    if pd.isna(atr) or atr <= 0:
+        atr = entry * 0.02
+
+    if signal == "BUY":
+        stop_loss = entry - (1.5 * atr)
+        target = entry + (3 * atr)
+
+    elif signal == "SELL":
+        stop_loss = entry + (1.5 * atr)
+        target = entry - (3 * atr)
+
+    else:
+        stop_loss = entry - (1.5 * atr)
+        target = entry + (3 * atr)
+
+    risk = abs(entry - stop_loss)
+    reward = abs(target - entry)
+
+    ratio = reward / risk if risk else 0
+
+    return entry, stop_loss, target, ratio
+
+
+# =====================================================
 # SIDEBAR
-# =========================================
+# =====================================================
 
-st.sidebar.header("🌍 GLOBAL STOCK SEARCH")
+st.sidebar.title("⚙️ Dashboard Settings")
 
 market = st.sidebar.selectbox(
     "Select Market",
     ["Global Search", "India", "USA"]
 )
 
-ticker = ""
-company = ""
-currency = "USD"
+symbol = None
+stock_name = None
 
 if market == "India":
 
-    company = st.sidebar.selectbox(
-        "Indian Stocks",
+    stock_name = st.sidebar.selectbox(
+        "Select Indian Stock",
         list(INDIA_STOCKS.keys())
     )
 
-    ticker = INDIA_STOCKS[company]
-
-    currency = "INR"
+    symbol = INDIA_STOCKS[stock_name]
 
 elif market == "USA":
 
-    company = st.sidebar.selectbox(
-        "USA Stocks",
+    stock_name = st.sidebar.selectbox(
+        "Select USA Stock",
         list(USA_STOCKS.keys())
     )
 
-    ticker = USA_STOCKS[company]
+    symbol = USA_STOCKS[stock_name]
 
-    currency = "USD"
+else:
 
-search = st.sidebar.text_input(
-    "Search worldwide company",
-    placeholder="Toyota, Samsung, Apple, AAPL"
-)
+    query = st.sidebar.text_input(
+        "Search Global Stock",
+        placeholder="Apple, Tesla, TCS..."
+    )
 
-if search.strip():
+    if query:
 
-    results = search_stocks(search.strip())
+        results = search_stocks(query)
 
-    if results:
+        if results:
 
-        selected = st.sidebar.selectbox(
-            "Search results",
-            list(results.keys())
-        )
-
-        ticker = results[selected]
-
-        company = selected
-
-        currency = (
-            "INR"
-            if ticker.endswith((".NS", ".BO"))
-            else "USD"
-        )
-
-    else:
-
-        st.sidebar.warning("No matching company found.")
-
-        manual = st.sidebar.text_input(
-            "Enter exact Yahoo ticker"
-        )
-
-        if manual.strip():
-
-            ticker = manual.strip().upper()
-
-            company = ticker
-
-            currency = (
-                "INR"
-                if ticker.endswith((".NS", ".BO"))
-                else "USD"
+            selected = st.sidebar.selectbox(
+                "Select Search Result",
+                list(results.keys())
             )
 
-period_choice = st.sidebar.selectbox(
-    "Chart Period",
+            symbol = results[selected]
+            stock_name = selected
+
+        else:
+            st.sidebar.warning("No stock found.")
+
+# =====================================================
+# CHART PERIOD
+# =====================================================
+
+st.sidebar.divider()
+
+period_option = st.sidebar.selectbox(
+    "Select Chart Period",
     [
         "1 Day",
         "5 Days",
@@ -278,286 +370,351 @@ period_choice = st.sidebar.selectbox(
         "3 Months",
         "6 Months",
         "1 Year",
-        "2 Years"
+        "2 Years",
+        "5 Years"
     ]
 )
 
-periods = {
+period_settings = {
     "1 Day": ("1d", "1m"),
     "5 Days": ("5d", "5m"),
     "1 Month": ("1mo", "1d"),
     "3 Months": ("3mo", "1d"),
     "6 Months": ("6mo", "1d"),
     "1 Year": ("1y", "1d"),
-    "2 Years": ("2y", "1d")
+    "2 Years": ("2y", "1d"),
+    "5 Years": ("5y", "1wk")
 }
 
-period, interval = periods[period_choice]
+period, interval = period_settings[period_option]
 
-st.sidebar.info("Auto refresh: 15 seconds")
+show_indicators = st.sidebar.checkbox(
+    "Show Indicators",
+    value=True
+)
 
-# =========================================
-# LOAD DATA
-# =========================================
+st.sidebar.caption("Data: Yahoo Finance")
+st.sidebar.caption("No broker / No real orders")
 
-if not ticker:
+# =====================================================
+# MAIN DASHBOARD
+# =====================================================
 
-    st.info(
-        "Select a market or search for a company "
-        "to display its stock chart."
+if symbol:
+
+    st.subheader(f"📊 {stock_name}")
+    st.caption(f"Symbol: {symbol}")
+
+    with st.spinner("Loading stock data..."):
+
+        data = get_stock_data(
+            symbol,
+            period,
+            interval
+        )
+
+    if data.empty:
+
+        st.error(
+            "Stock data unavailable. Check the symbol or try again later."
+        )
+        st.stop()
+
+    data = calculate_indicators(data)
+
+    latest = data.iloc[-1]
+
+    current_price = float(latest["Close"])
+
+    previous_price = (
+        float(data.iloc[-2]["Close"])
+        if len(data) > 1
+        else current_price
     )
 
-    st.stop()
+    change = current_price - previous_price
 
-st.subheader(f"{company} | {ticker}")
-
-st.caption(
-    "Last refresh: "
-    + datetime.now().strftime("%d-%m-%Y %H:%M:%S")
-)
-
-with st.spinner("Loading stock market data..."):
-
-    data = get_stock_data(
-        ticker,
-        period,
-        interval
+    change_percent = (
+        change / previous_price * 100
+        if previous_price != 0
+        else 0
     )
 
-if data.empty:
+    # =================================================
+    # PRICE METRICS
+    # =================================================
 
-    st.error(
-        f"Unable to load stock data for {ticker}."
+    st.subheader("💰 Market Overview")
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    col1.metric(
+        "Latest Price",
+        f"{current_price:,.2f}",
+        f"{change_percent:.2f}%"
     )
 
-    st.warning(
-        "Check the ticker or try again later. "
-        "Yahoo Finance coverage may vary."
+    col2.metric(
+        "High",
+        f"{data['High'].iloc[-1]:,.2f}"
     )
 
-    st.stop()
+    col3.metric(
+        "Low",
+        f"{data['Low'].iloc[-1]:,.2f}"
+    )
 
-data = calculate_indicators(data)
+    col4.metric(
+        "Volume",
+        f"{int(data['Volume'].iloc[-1]):,}"
+    )
 
-last = data.iloc[-1]
+    st.divider()
 
-price = float(last["Close"])
+    # =================================================
+    # LIVE LINE CHART
+    # =================================================
 
-previous = (
-    float(data["Close"].iloc[-2])
-    if len(data) > 1
-    else price
-)
+    st.subheader("📈 Stock Price Chart")
 
-change = price - previous
+    fig = go.Figure()
 
-change_percent = (
-    change / previous * 100
-    if previous else 0
-)
-
-# =========================================
-# PRICE DISPLAY
-# =========================================
-
-prefix = "₹" if currency == "INR" else "$"
-
-col1, col2, col3, col4 = st.columns(4)
-
-col1.metric(
-    "Latest Price",
-    f"{prefix}{price:,.2f}",
-    f"{change:+.2f} ({change_percent:+.2f}%)"
-)
-
-col2.metric(
-    "High",
-    f"{prefix}{float(last['High']):,.2f}"
-)
-
-col3.metric(
-    "Low",
-    f"{prefix}{float(last['Low']):,.2f}"
-)
-
-col4.metric(
-    "Volume",
-    f"{int(last['Volume']):,}"
-    if pd.notna(last["Volume"])
-    else "N/A"
-)
-
-st.divider()
-
-# =========================================
-# GREEN MOVING LINE CHART
-# =========================================
-
-st.subheader("📈 LIVE STOCK PRICE GRAPH")
-
-st.caption(
-    "Green line displays available stock prices. "
-    "It updates when fresh market data is received."
-)
-
-fig = go.Figure()
-
-fig.add_trace(
-    go.Scatter(
-        x=data.index,
-        y=data["Close"],
-        mode="lines",
-        name="Stock Price",
-        line=dict(
-            color="#00ff66",
-            width=3
-        ),
-        fill="tozeroy",
-        fillcolor="rgba(0,255,102,0.08)",
-        hovertemplate=(
-            "Time: %{x}<br>"
-            "Price: %{y:.2f}"
-            "<extra></extra>"
+    fig.add_trace(
+        go.Scatter(
+            x=data.index,
+            y=data["Close"],
+            mode="lines",
+            name="Stock Price",
+            line=dict(
+                color="#00ff66",
+                width=3
+            ),
+            fill="tozeroy",
+            fillcolor="rgba(0,255,102,0.08)"
         )
     )
-)
 
-fig.update_layout(
-    template="plotly_dark",
-    height=550,
-    paper_bgcolor="#080d18",
-    plot_bgcolor="#080d18",
-    showlegend=False,
-    hovermode="x unified",
-    margin=dict(
-        l=10,
-        r=10,
-        t=20,
-        b=10
-    ),
-    xaxis_title="Date / Time",
-    yaxis_title=f"Price ({currency})",
-    uirevision=ticker + period_choice
-)
+    if show_indicators:
 
-fig.update_xaxes(
-    showgrid=True,
-    gridcolor="#1c2a40",
-    rangeslider_visible=False
-)
+        fig.add_trace(
+            go.Scatter(
+                x=data.index,
+                y=data["SMA20"],
+                mode="lines",
+                name="SMA 20",
+                line=dict(color="#ffaa00", width=1.5)
+            )
+        )
 
-fig.update_yaxes(
-    showgrid=True,
-    gridcolor="#1c2a40"
-)
+        fig.add_trace(
+            go.Scatter(
+                x=data.index,
+                y=data["EMA20"],
+                mode="lines",
+                name="EMA 20",
+                line=dict(color="#00ccff", width=1.5)
+            )
+        )
 
-st.plotly_chart(
-    fig,
-    use_container_width=True
-)
+        fig.add_trace(
+            go.Scatter(
+                x=data.index,
+                y=data["SMA50"],
+                mode="lines",
+                name="SMA 50",
+                line=dict(color="#ff4d9d", width=1.5)
+            )
+        )
 
-# =========================================
-# TECHNICAL ANALYSIS
-# =========================================
+    fig.update_layout(
+        height=520,
+        template="plotly_dark",
+        paper_bgcolor="#080d18",
+        plot_bgcolor="#080d18",
+        hovermode="x unified",
+        xaxis_title="Date / Time",
+        yaxis_title="Stock Price",
+        legend=dict(orientation="h", y=1.08)
+    )
 
-st.divider()
-
-st.subheader("🧠 TECHNICAL ANALYSIS")
-
-score = 0
-
-if pd.notna(last["EMA20"]) and price > last["EMA20"]:
-    score += 1
-
-if pd.notna(last["SMA50"]) and price > last["SMA50"]:
-    score += 1
-
-if pd.notna(last["RSI"]):
-
-    if 50 < last["RSI"] < 70:
-        score += 1
-
-    elif last["RSI"] < 40:
-        score -= 1
-
-if pd.notna(last["MACD"]) and pd.notna(last["MACD_SIGNAL"]):
-
-    if last["MACD"] > last["MACD_SIGNAL"]:
-        score += 1
-    else:
-        score -= 1
-
-if score >= 2:
-    st.success("BUY BIAS")
-
-elif score <= -1:
-    st.error("SELL BIAS")
-
-else:
-    st.info("NEUTRAL")
-
-a, b, c, d = st.columns(4)
-
-a.metric(
-    "RSI 14",
-    f"{last['RSI']:.2f}"
-    if pd.notna(last["RSI"])
-    else "N/A"
-)
-
-b.metric(
-    "SMA 20",
-    f"{prefix}{last['SMA20']:.2f}"
-    if pd.notna(last["SMA20"])
-    else "N/A"
-)
-
-c.metric(
-    "SMA 50",
-    f"{prefix}{last['SMA50']:.2f}"
-    if pd.notna(last["SMA50"])
-    else "N/A"
-)
-
-d.metric(
-    "EMA 20",
-    f"{prefix}{last['EMA20']:.2f}"
-    if pd.notna(last["EMA20"])
-    else "N/A"
-)
-
-# =========================================
-# HISTORICAL DATA
-# =========================================
-
-with st.expander("📋 Historical Stock Data"):
-
-    history = data[
-        ["Open", "High", "Low", "Close", "Volume"]
-    ].tail(100)
-
-    st.dataframe(
-        history,
+    st.plotly_chart(
+        fig,
         use_container_width=True
     )
 
-    st.download_button(
-        "Download CSV",
-        history.to_csv().encode("utf-8"),
-        file_name="stock_history.csv",
-        mime="text/csv"
+    # =================================================
+    # TRADING SIGNAL
+    # =================================================
+
+    st.divider()
+
+    st.subheader("🤖 AI TRADING SIGNAL")
+
+    signal, score, reason, color = get_trading_signal(data)
+
+    if signal == "BUY":
+
+        st.success(
+            "🟢 BUY SIGNAL - Positive technical trend"
+        )
+
+    elif signal == "SELL":
+
+        st.error(
+            "🔴 SELL SIGNAL - Negative technical trend"
+        )
+
+    else:
+
+        st.warning(
+            "🟡 HOLD SIGNAL - Wait and watch"
+        )
+
+    st.markdown(f"### Signal: {signal}")
+
+    st.write(f"Reason: {reason}")
+
+    st.metric(
+        "Technical Score",
+        f"{score} / 4"
     )
 
-# =========================================
-# FOOTER
-# =========================================
+    # =================================================
+    # ENTRY STOP LOSS TARGET
+    # =================================================
 
-st.divider()
+    st.subheader("🎯 Entry Price & Risk Management")
 
-st.caption(
-    "TAPINU PRO | Educational stock monitoring dashboard. "
-    "No broker connection or real orders. "
-    "Yahoo Finance data may be delayed or unavailable. "
-    "15-second refresh does not guarantee real-time exchange prices. "
-    "Technical indicators are not guaranteed predictions."
-)
+    entry, stop_loss, target, ratio = calculate_risk(
+        data,
+        signal
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+
+    c1.metric(
+        "Entry Price",
+        f"{entry:,.2f}"
+    )
+
+    c2.metric(
+        "Stop Loss",
+        f"{stop_loss:,.2f}"
+    )
+
+    c3.metric(
+        "Target Price",
+        f"{target:,.2f}"
+    )
+
+    c4.metric(
+        "Risk Reward",
+        f"1 : {ratio:.2f}"
+    )
+
+    st.caption(
+        "These are illustrative ATR-based levels, not personalized trade orders. "
+        "For HOLD, the displayed levels are reference levels only."
+    )
+
+    # =================================================
+    # INDICATORS
+    # =================================================
+
+    st.divider()
+
+    st.subheader("📉 Technical Indicators")
+
+    a, b, c, d = st.columns(4)
+
+    a.metric(
+        "RSI",
+        f"{latest['RSI']:.2f}"
+    )
+
+    b.metric(
+        "EMA 20",
+        f"{latest['EMA20']:.2f}"
+    )
+
+    c.metric(
+        "SMA 20",
+        f"{latest['SMA20']:.2f}"
+    )
+
+    d.metric(
+        "MACD",
+        f"{latest['MACD']:.2f}"
+    )
+
+    # =================================================
+    # RSI STATUS
+    # =================================================
+
+    if latest["RSI"] >= 70:
+
+        st.warning("RSI: Potentially overbought")
+
+    elif latest["RSI"] <= 30:
+
+        st.info("RSI: Potentially oversold")
+
+    else:
+
+        st.info("RSI: Middle range")
+
+    # =================================================
+    # HISTORICAL DATA
+    # =================================================
+
+    st.divider()
+
+    with st.expander("📋 Historical Stock Data"):
+
+        st.dataframe(
+            data.sort_index(ascending=False),
+            use_container_width=True
+        )
+
+        csv = data.to_csv().encode("utf-8")
+
+        st.download_button(
+            "⬇️ Download CSV",
+            data=csv,
+            file_name=f"{symbol}_stock_data.csv",
+            mime="text/csv"
+        )
+
+    # =================================================
+    # FOOTER
+    # =================================================
+
+    st.divider()
+
+    st.caption(
+        f"Last available data point: {data.index[-1]}"
+    )
+
+    st.caption(
+        "Disclaimer: BUY/HOLD/SELL signals are rule-based technical indicators, "
+        "not guaranteed predictions. Data may be delayed or unavailable. "
+        "This application is educational and does not execute trades."
+    )
+
+else:
+
+    st.info(
+        "👈 Select a market or search for a stock from the sidebar."
+    )
+
+    st.markdown("""
+    ### 🌍 GLOBAL STOCK MARKET
+
+    - India Stock Market
+    - USA Stock Market
+    - Global Stock Search
+    - BUY / HOLD / SELL Signals
+    - Entry Price / Stop Loss / Target
+    - Technical Indicators
+    - Historical Data
+    """)
