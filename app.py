@@ -5,12 +5,13 @@ import numpy as np
 import plotly.graph_objects as go
 import pytz
 from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
-# =========================================================
-# TAPINU PRO — read-only market dashboard
-# Data provider: Yahoo Finance via yfinance (not exchange feed)
-# No broker connection, no real orders, no guaranteed live data.
-# =========================================================
+# ============================================================
+# TAPINU PRO | Read-only market terminal
+# Yahoo Finance is not an exchange-direct feed. Quotes may be
+# delayed, rate-limited, incomplete, or unavailable.
+# ============================================================
 
 st.set_page_config(
     page_title="TAPINU PRO | Market Terminal",
@@ -21,7 +22,7 @@ st.set_page_config(
 
 IST = pytz.timezone("Asia/Kolkata")
 
-SYMBOLS = {
+INDIA_SYMBOLS = {
     "NIFTY 50": "^NSEI",
     "SENSEX": "^BSESN",
     "BANK NIFTY": "^NSEBANK",
@@ -31,45 +32,49 @@ SYMBOLS = {
     "NCC": "NCC.NS",
     "HDFC BANK": "HDFCBANK.NS",
     "ICICI BANK": "ICICIBANK.NS",
-    "STATE BANK OF INDIA": "SBIN.NS",
+    "SBI": "SBIN.NS",
     "ITC": "ITC.NS",
     "BHARTI AIRTEL": "BHARTIARTL.NS",
     "WIPRO": "WIPRO.NS",
-    "LT": "LT.NS",
+    "LARSEN & TOUBRO": "LT.NS",
+    "TATA MOTORS": "TATAMOTORS.NS",
+    "ADANI ENTERPRISES": "ADANIENT.NS",
+}
+US_SYMBOLS = {
+    "APPLE": "AAPL",
+    "MICROSOFT": "MSFT",
+    "NVIDIA": "NVDA",
+    "TESLA": "TSLA",
+    "AMAZON": "AMZN",
+    "ALPHABET": "GOOGL",
+    "META": "META",
+    "NETFLIX": "NFLX",
 }
 
 DEFAULT_WATCHLIST = ["TCS", "RELIANCE", "INFOSYS", "NCC", "NIFTY 50"]
 
-# -------------------- Theme --------------------
+# ---------------------------- Styling ----------------------------
 st.markdown("""
 <style>
-:root { color-scheme: dark; }
-.stApp { background: #08111f; color: #e5edf7; }
-[data-testid="stHeader"] { background: rgba(8,17,31,.96); }
-[data-testid="stSidebar"] { background: #0e1a2b; border-right: 1px solid #24364d; }
-.block-container { max-width: 1500px; padding-top: 1.25rem; padding-bottom: 2rem; }
-h1,h2,h3 { color: #f4f7fb !important; letter-spacing: -.02em; }
-p, label, [data-testid="stCaptionContainer"] { color: #aab9cc; }
+.stApp { background: #07111f; color: #e8eef7; }
+[data-testid="stHeader"] { background: rgba(7,17,31,.96); }
+[data-testid="stSidebar"] { background: #0b192a; border-right: 1px solid #20354e; }
+.block-container { max-width: 1600px; padding-top: 1.2rem; padding-bottom: 2.5rem; }
+h1,h2,h3 { color: #f4f7fb !important; letter-spacing: -.025em; }
+p, label, [data-testid="stCaptionContainer"] { color: #a8b8cc; }
 [data-testid="stMetric"] {
-    background: #101f33; border: 1px solid #263b55;
-    padding: 13px 15px; border-radius: 13px;
+  background: linear-gradient(145deg,#10243a,#0d1c2e);
+  border: 1px solid #263d58; padding: 13px 15px; border-radius: 14px;
 }
-[data-testid="stMetricLabel"] { color: #9fb0c5 !important; }
-[data-testid="stMetricValue"] { color: #f8fafc !important; }
-[data-testid="stMetricDelta"] { font-size: .9rem; }
-div.stButton > button {
-    border-radius: 10px; min-height: 2.6rem;
-    border: 1px solid #35506f; font-weight: 650;
-}
-div.stButton > button[kind="primary"] {
-    background: #176b52; border-color: #218566; color: white;
-}
+[data-testid="stMetricLabel"] { color: #9db0c8 !important; }
+[data-testid="stMetricValue"] { color: #f7fbff !important; }
+div.stButton > button { border-radius: 10px; min-height: 2.55rem; font-weight: 650; }
+div.stButton > button[kind="primary"] { background: #087f5b; border-color: #15966f; }
 div[data-testid="stVerticalBlockBorderWrapper"] {
-    background: #101f33; border: 1px solid #263b55; border-radius: 14px;
+  background: #0d1d30; border: 1px solid #263d58; border-radius: 14px;
 }
-hr { border-color: #263b55; }
-[data-testid="stChatMessage"] { background: #102139; border: 1px solid #263b55; border-radius: 12px; }
-small { color: #91a4bb; }
+hr { border-color: #243850; }
+[data-testid="stChatMessage"] { background: #10243a; border: 1px solid #263d58; border-radius: 12px; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -78,104 +83,73 @@ def now_ist():
     return datetime.now(IST)
 
 
-def market_status():
-    """Indicative weekday/time check only; exchange holidays are not included."""
-    current = now_ist()
+def market_status(market):
+    """Scheduled-hours indicator only; exchange holidays are not checked."""
+    if market == "INDIA":
+        current = now_ist()
+        if current.weekday() >= 5:
+            return False, "CLOSED · WEEKEND"
+        opened = time(9, 15) <= current.time() <= time(15, 30)
+        return opened, "SCHEDULED HOURS" if opened else "CLOSED · OUTSIDE HOURS"
+
+    current = datetime.now(ZoneInfo("America/New_York"))
     if current.weekday() >= 5:
-        return "CLOSED"
-    if time(9, 15) <= current.time() <= time(15, 30):
-        return "SCHEDULED HOURS"
-    return "CLOSED"
+        return False, "CLOSED · WEEKEND"
+    opened = time(9, 30) <= current.time() <= time(16, 0)
+    return opened, "SCHEDULED HOURS" if opened else "CLOSED · OUTSIDE HOURS"
 
 
-def resolve_symbol(label_or_symbol):
-    value = str(label_or_symbol).strip().upper()
-    if value in SYMBOLS:
-        return SYMBOLS[value]
+def resolve_symbol(value, market):
+    value = str(value).strip().upper()
+    all_symbols = {**INDIA_SYMBOLS, **US_SYMBOLS}
+    if value in all_symbols:
+        return all_symbols[value]
     if value.startswith("^") or "." in value:
         return value
-    return value + ".NS"
+    return value if market == "USA" else value + ".NS"
 
 
-# -------------------- Market data --------------------
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=20, show_spinner=False)
 def fetch_market_data(symbol):
     ticker = yf.Ticker(symbol)
-
-    # Daily history is used for the previous completed session and indicators.
-    daily = ticker.history(
-        period="6mo",
-        interval="1d",
-        auto_adjust=False,
-        actions=False,
-    )
+    daily = ticker.history(period="1y", interval="1d", auto_adjust=False, actions=False)
     if daily is None or daily.empty:
-        raise ValueError("Yahoo Finance returned no daily history for this symbol.")
-
+        raise ValueError("No daily history returned for this ticker.")
     daily = daily.dropna(subset=["Close"]).copy()
     if len(daily) < 2:
-        raise ValueError("Not enough daily history to calculate previous close.")
+        raise ValueError("Not enough history to calculate the previous close.")
 
-    # Normalize timestamps to exchange-local date for today's-bar detection.
-    last_daily_index = daily.index[-1]
-    if getattr(last_daily_index, "tzinfo", None) is not None:
-        last_daily_date = last_daily_index.tz_convert(IST).date()
-    else:
-        last_daily_date = last_daily_index.date()
-
-    today = now_ist().date()
-    daily_last_close = float(daily["Close"].iloc[-1])
-
-    # If today's daily candle exists, the prior row is previous session close.
-    # Otherwise, latest completed daily row is the last available close and
-    # the row before it is its comparison session.
-    previous_close = float(daily["Close"].iloc[-2])
-
-    intraday = ticker.history(
-        period="1d",
-        interval="1m",
-        auto_adjust=False,
-        actions=False,
-    )
+    intraday = ticker.history(period="1d", interval="1m", auto_adjust=False, actions=False)
     if intraday is None:
         intraday = pd.DataFrame()
     if not intraday.empty:
         intraday = intraday.dropna(subset=["Close"]).copy()
 
-    price = daily_last_close
+    previous_close = float(daily["Close"].iloc[-2])
+    price = float(daily["Close"].iloc[-1])
     source = "LAST AVAILABLE DAILY CLOSE"
-    chart = daily.tail(90).copy()
+    chart = daily.tail(120).copy()
     chart_kind = "DAILY"
 
+    # Only use a recent intraday bar during the relevant local market hours.
     if not intraday.empty:
-        last_tick_index = intraday.index[-1]
-        if getattr(last_tick_index, "tzinfo", None) is not None:
-            last_tick_time = last_tick_index.tz_convert(IST)
+        last_idx = intraday.index[-1]
+        if getattr(last_idx, "tzinfo", None) is not None:
+            last_time = last_idx.tz_convert(IST)
         else:
-            last_tick_time = IST.localize(last_tick_index.to_pydatetime())
+            last_time = IST.localize(last_idx.to_pydatetime())
 
-        age_seconds = (now_ist() - last_tick_time).total_seconds()
-        tick_is_today = last_tick_time.date() == today
-
-        # Use intraday quote only during scheduled hours and only if recent.
-        # Yahoo data can be delayed; the UI labels it as Yahoo data, not exchange-live.
-        if (
-            market_status() == "SCHEDULED HOURS"
-            and tick_is_today
-            and 0 <= age_seconds <= 600
-        ):
+        age = (now_ist() - last_time).total_seconds()
+        is_today = last_time.date() == now_ist().date()
+        if is_today and 0 <= age <= 600:
             price = float(intraday["Close"].iloc[-1])
-            source = "LATEST AVAILABLE INTRADAY DATA"
-            chart = intraday.copy()
+            source = "LATEST AVAILABLE INTRADAY BAR · MAY BE DELAYED"
+            chart = intraday.tail(390).copy()
             chart_kind = "INTRADAY"
 
-    if not np.isfinite(price) or price <= 0:
+    if not np.isfinite(price) or price <= 0 or not np.isfinite(previous_close) or previous_close <= 0:
         raise ValueError("Provider returned an invalid price.")
-    if not np.isfinite(previous_close) or previous_close <= 0:
-        raise ValueError("Provider returned an invalid previous close.")
 
-    # If the provider's latest daily row is not today's bar, then it is
-    # already the last completed session; previous_close remains row -2.
     return {
         "price": price,
         "previous_close": previous_close,
@@ -184,88 +158,78 @@ def fetch_market_data(symbol):
         "chart": chart,
         "chart_kind": chart_kind,
         "source": source,
-        "last_daily_date": str(last_daily_date),
+        "last_bar": str(chart.index[-1]),
     }
 
 
-# -------------------- Indicators --------------------
 def add_indicators(frame):
     df = frame.copy()
     close = df["Close"].astype(float)
-
     df["SMA20"] = close.rolling(20, min_periods=20).mean()
     df["SMA50"] = close.rolling(50, min_periods=50).mean()
     df["EMA20"] = close.ewm(span=20, adjust=False).mean()
 
     delta = close.diff()
-    gains = delta.clip(lower=0)
-    losses = -delta.clip(upper=0)
-    avg_gain = gains.ewm(alpha=1/14, min_periods=14, adjust=False).mean()
-    avg_loss = losses.ewm(alpha=1/14, min_periods=14, adjust=False).mean()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1/14, min_periods=14, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1/14, min_periods=14, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    df["RSI14"] = 100 - (100 / (1 + rs))
+    df["RSI14"] = 100 - 100 / (1 + rs)
 
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     df["MACD"] = ema12 - ema26
     df["MACD_SIGNAL"] = df["MACD"].ewm(span=9, adjust=False).mean()
     df["MACD_HIST"] = df["MACD"] - df["MACD_SIGNAL"]
-
     return df
 
 
 def technical_signal(df):
     row = df.iloc[-1]
-    fields = [row.get("Close"), row.get("EMA20"), row.get("RSI14"),
+    needed = [row.get("Close"), row.get("EMA20"), row.get("RSI14"),
               row.get("MACD"), row.get("MACD_SIGNAL")]
-    if not np.isfinite(np.array(fields, dtype=float)).all():
-        return "HOLD", 0, "Insufficient history for all indicators."
+    if not np.isfinite(np.asarray(needed, dtype=float)).all():
+        return "NEUTRAL", 0, "Not enough valid data for all indicators."
 
-    bullish = 0
-    bearish = 0
-    if row["Close"] > row["EMA20"]:
-        bullish += 1
-    else:
-        bearish += 1
-
+    bullish = int(row["Close"] > row["EMA20"])
+    bearish = int(row["Close"] <= row["EMA20"])
     if row["RSI14"] > 50:
         bullish += 1
     elif row["RSI14"] < 50:
         bearish += 1
-
     if row["MACD"] > row["MACD_SIGNAL"]:
         bullish += 1
     else:
         bearish += 1
 
     if bullish >= 2 and row["RSI14"] < 70:
-        return "BUY BIAS", bullish, "More bullish than bearish indicator checks."
+        return "BUY BIAS", bullish, "At least two technical checks are bullish."
     if bearish >= 2 and row["RSI14"] > 30:
-        return "SELL BIAS", bearish, "More bearish than bullish indicator checks."
-    return "NEUTRAL", max(bullish, bearish), "Indicators are mixed; no clear bias."
+        return "SELL BIAS", bearish, "At least two technical checks are bearish."
+    return "NEUTRAL", max(bullish, bearish), "Indicators are mixed."
 
 
-def money(value):
-    return f"₹{value:,.2f}"
+def currency(market, value):
+    prefix = "₹" if market == "INDIA" else "$"
+    return f"{prefix}{value:,.2f}"
 
 
-# -------------------- Session state --------------------
+# ---------------------------- Session state ----------------------------
 if "watchlist" not in st.session_state:
     st.session_state.watchlist = DEFAULT_WATCHLIST.copy()
 if "paper_holdings" not in st.session_state:
     st.session_state.paper_holdings = []
 if "chat_history" not in st.session_state:
-    st.session_state.chat_history = [
-        {"role": "assistant", "content":
-         "Vanakkam! I can explain the selected stock's available price, RSI, EMA, SMA and MACD. "
-         "I use the data shown in this app; I do not place orders or provide guaranteed predictions."}
-    ]
+    st.session_state.chat_history = [{
+        "role": "assistant",
+        "content": "Vanakkam! Ask me about the selected symbol's price, RSI, EMA, SMA or MACD. I explain the indicators shown in this app; I do not place orders."
+    }]
 
-
-# -------------------- Sidebar navigation --------------------
+# ---------------------------- Sidebar ----------------------------
 with st.sidebar:
     st.markdown("# 📈 TAPINU")
-    st.caption("PRO • READ-ONLY MARKET TERMINAL")
+    st.caption("PRO · MARKET TERMINAL")
     st.divider()
     page = st.radio(
         "WORKSPACE",
@@ -273,100 +237,93 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     st.divider()
-    status = market_status()
-    if status == "SCHEDULED HOURS":
-        st.success("Scheduled market hours")
+    market = st.selectbox("MARKET", ["INDIA", "USA"])
+    is_open, status = market_status(market)
+    if is_open:
+        st.success(status)
     else:
-        st.info("Market closed / outside scheduled hours")
-    st.caption(now_ist().strftime("%d %b %Y • %H:%M:%S IST"))
-    st.caption("Weekday schedule only; exchange holidays are not checked.")
+        st.info(status)
+    st.caption(now_ist().strftime("%d %b %Y · %H:%M:%S IST"))
+    st.caption("Scheduled hours only; holidays are not checked.")
     st.divider()
     st.caption("Data: Yahoo Finance via yfinance")
-    st.caption("No broker connected • No real orders")
+    st.caption("Read-only · No broker · No real orders")
 
-
-# -------------------- Header and selected instrument --------------------
+# ---------------------------- Main header ----------------------------
 st.title("TAPINU PRO")
-st.caption("Indian market overview • Technical indicators • Read-only data")
+st.caption("Market overview · Candlestick charts · Technical indicators · Practice portfolio")
 
-index_options = list(SYMBOLS.keys())
-default_index = index_options.index("TCS")
+catalogue = INDIA_SYMBOLS if market == "INDIA" else US_SYMBOLS
+default_name = "TCS" if market == "INDIA" else "APPLE"
+labels = list(catalogue.keys())
 selected_label = st.selectbox(
     "SELECT INSTRUMENT",
-    index_options,
-    index=default_index,
-    key="selected_instrument",
+    labels,
+    index=labels.index(default_name),
+    key=f"instrument_{market}",
 )
-symbol = SYMBOLS[selected_label]
+symbol = catalogue[selected_label]
 
-# User can enter a custom Yahoo Finance symbol if needed.
-with st.expander("Use another Yahoo Finance symbol"):
-    custom_symbol = st.text_input(
-        "Ticker (example: TCS.NS or ^NSEI)",
-        placeholder="Enter Yahoo Finance ticker",
+with st.expander("Search another Yahoo Finance ticker"):
+    custom = st.text_input(
+        "Ticker symbol",
+        placeholder="Example: TCS.NS, ^NSEI, AAPL, MSFT",
     )
-    if custom_symbol.strip():
-        symbol = resolve_symbol(custom_symbol)
-        selected_label = custom_symbol.strip().upper()
+    if custom.strip():
+        symbol = resolve_symbol(custom, market)
+        selected_label = custom.strip().upper()
 
-# -------------------- Fetch selected instrument --------------------
+# Auto-refresh: refreshes the page, not the exchange feed.
 try:
-    with st.spinner("Fetching available market data..."):
-        market_data = fetch_market_data(symbol)
+    from streamlit_autorefresh import st_autorefresh
+    st_autorefresh(interval=15000, key="tapinu_auto_refresh")
+except ImportError:
+    st.warning("Auto-refresh is unavailable. Install streamlit-autorefresh.")
 
-    price = market_data["price"]
-    previous_close = market_data["previous_close"]
-    absolute_change = price - previous_close
-    percent_change = (absolute_change / previous_close) * 100
+try:
+    with st.spinner(f"Loading {symbol} market data..."):
+        data = fetch_market_data(symbol)
 
-    daily_indicators = add_indicators(market_data["daily"])
-    signal, confirmations, signal_reason = technical_signal(daily_indicators)
+    price = data["price"]
+    previous_close = data["previous_close"]
+    change = price - previous_close
+    change_pct = change / previous_close * 100
+    daily_indicators = add_indicators(data["daily"])
     latest = daily_indicators.iloc[-1]
+    signal, confirmations, reason = technical_signal(daily_indicators)
 
-    # -------------------- Dashboard --------------------
+    # ------------------------ Dashboard ------------------------
     if page == "Dashboard":
         st.subheader("Market overview")
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric(selected_label, money(price), f"{absolute_change:+,.2f} ({percent_change:+.2f}%)")
-        c2.metric("Previous close", money(previous_close))
-        rsi_value = latest["RSI14"]
-        c3.metric("RSI (14)", f"{rsi_value:.1f}" if pd.notna(rsi_value) else "N/A")
-        ema_value = latest["EMA20"]
-        c4.metric("EMA (20)", money(ema_value) if pd.notna(ema_value) else "N/A")
-
-        st.caption(
-            f"Price status: {market_data['source']} • "
-            f"Chart: {market_data['chart_kind']} • "
-            f"Last daily bar date: {market_data['last_daily_date']}"
-        )
-
+        c1.metric(selected_label, currency(market, price), f"{change:+,.2f} ({change_pct:+.2f}%)")
+        c2.metric("Previous close", currency(market, previous_close))
+        c3.metric("RSI · 14", f"{latest['RSI14']:.1f}" if pd.notna(latest["RSI14"]) else "N/A")
+        c4.metric("EMA · 20", currency(market, latest["EMA20"]) if pd.notna(latest["EMA20"]) else "N/A")
+        st.caption(f"Data: {data['source']} · Chart: {data['chart_kind']} · Last bar: {data['last_bar']}")
         st.divider()
-        left, right = st.columns([2.2, 1])
+
+        left, right = st.columns([2.25, 1])
         with left:
             st.subheader("Price chart")
-            chart = market_data["chart"].copy()
+            chart = data["chart"].copy()
             chart["EMA20"] = chart["Close"].ewm(span=20, adjust=False).mean()
             fig = go.Figure()
-            if {"Open", "High", "Low", "Close"}.issubset(chart.columns):
-                fig.add_trace(go.Candlestick(
-                    x=chart.index, open=chart["Open"], high=chart["High"],
-                    low=chart["Low"], close=chart["Close"], name="Price"
-                ))
-            else:
-                fig.add_trace(go.Scatter(
-                    x=chart.index, y=chart["Close"], mode="lines",
-                    name="Price", line=dict(color="#22c58b", width=2)
-                ))
+            fig.add_trace(go.Candlestick(
+                x=chart.index, open=chart["Open"], high=chart["High"],
+                low=chart["Low"], close=chart["Close"], name="Price",
+                increasing_line_color="#19c991", decreasing_line_color="#ff647c",
+            ))
             fig.add_trace(go.Scatter(
-                x=chart.index, y=chart["EMA20"], mode="lines",
-                name="EMA20", line=dict(color="#4f8cff", width=1.6)
+                x=chart.index, y=chart["EMA20"], name="EMA 20",
+                line=dict(color="#62a0ff", width=1.7),
             ))
             fig.update_layout(
-                template="plotly_dark", height=440,
-                paper_bgcolor="#101f33", plot_bgcolor="#101f33",
+                template="plotly_dark", height=500,
+                paper_bgcolor="#0d1d30", plot_bgcolor="#0d1d30",
                 xaxis_rangeslider_visible=False, hovermode="x unified",
-                margin=dict(l=10, r=10, t=25, b=10),
-                legend=dict(orientation="h"),
+                margin=dict(l=8, r=8, t=30, b=8),
+                legend=dict(orientation="h", y=1.02),
             )
             st.plotly_chart(fig, use_container_width=True)
 
@@ -379,181 +336,167 @@ try:
             else:
                 st.warning(signal)
             st.metric("Checks aligned", f"{confirmations}/3")
-            st.write(signal_reason)
-            st.caption("Educational indicator summary, not a trade instruction.")
+            st.write(reason)
+            st.caption("Indicator-based bias only; not a prediction or trade instruction.")
             st.divider()
             st.write("**Indicator snapshot**")
-            st.write(f"RSI 14: {latest['RSI14']:.2f}" if pd.notna(latest["RSI14"]) else "RSI 14: N/A")
-            st.write(f"MACD: {latest['MACD']:.3f}" if pd.notna(latest["MACD"]) else "MACD: N/A")
-            st.write(f"Signal: {latest['MACD_SIGNAL']:.3f}" if pd.notna(latest["MACD_SIGNAL"]) else "Signal: N/A")
+            for label, key in [("RSI 14", "RSI14"), ("EMA 20", "EMA20"),
+                               ("SMA 20", "SMA20"), ("MACD", "MACD")]:
+                val = latest[key]
+                st.write(f"{label}: {val:.2f}" if pd.notna(val) else f"{label}: N/A")
 
         st.divider()
-        st.subheader("Market indices")
-        index_names = ["NIFTY 50", "SENSEX", "BANK NIFTY"]
-        index_cols = st.columns(3)
-        for col, name in zip(index_cols, index_names):
-            try:
-                idx = fetch_market_data(SYMBOLS[name])
-                idx_change = idx["price"] - idx["previous_close"]
-                idx_pct = idx_change / idx["previous_close"] * 100
-                col.metric(name, f"{idx['price']:,.2f}", f"{idx_pct:+.2f}%")
-            except Exception:
-                col.metric(name, "Unavailable", "No provider data")
+        st.subheader("Major indices")
+        index_names = ["NIFTY 50", "SENSEX", "BANK NIFTY"] if market == "INDIA" else []
+        if index_names:
+            cols = st.columns(3)
+            for col, name in zip(cols, index_names):
+                try:
+                    item = fetch_market_data(INDIA_SYMBOLS[name])
+                    pct = (item["price"] / item["previous_close"] - 1) * 100
+                    col.metric(name, f"{item['price']:,.2f}", f"{pct:+.2f}%")
+                except Exception:
+                    col.metric(name, "Unavailable")
+        else:
+            st.info("US index symbols can be added to the custom ticker field.")
 
-    # -------------------- Market Watch --------------------
+    # ------------------------ Market Watch ------------------------
     elif page == "Market Watch":
         st.subheader("Market watchlist")
-        st.write("Select an instrument to view its current available data.")
-        add_col, remove_col = st.columns([2, 1])
-        with add_col:
-            add_name = st.selectbox("Add to watchlist", list(SYMBOLS.keys()), key="watch_add")
-        with remove_col:
-            st.write("")
-            st.write("")
-            if st.button("＋ Add", use_container_width=True):
-                if add_name not in st.session_state.watchlist:
-                    st.session_state.watchlist.append(add_name)
-                    st.rerun()
+        watch_catalogue = {**INDIA_SYMBOLS, **US_SYMBOLS}
+        add_name = st.selectbox("Add instrument", list(watch_catalogue.keys()))
+        if st.button("＋ Add to watchlist", type="primary"):
+            if add_name not in st.session_state.watchlist:
+                st.session_state.watchlist.append(add_name)
+                st.rerun()
 
         rows = []
         for name in st.session_state.watchlist:
+            ticker_symbol = watch_catalogue.get(name, resolve_symbol(name, market))
             try:
-                item = fetch_market_data(SYMBOLS[name])
+                item = fetch_market_data(ticker_symbol)
                 diff = item["price"] - item["previous_close"]
                 pct = diff / item["previous_close"] * 100
                 rows.append({
                     "Instrument": name,
+                    "Ticker": ticker_symbol,
                     "Last available": round(item["price"], 2),
                     "Previous close": round(item["previous_close"], 2),
                     "Change %": round(pct, 2),
-                    "Data": item["source"],
+                    "Data source status": item["source"],
                 })
             except Exception:
-                rows.append({
-                    "Instrument": name, "Last available": None,
-                    "Previous close": None, "Change %": None,
-                    "Data": "Unavailable",
-                })
+                rows.append({"Instrument": name, "Ticker": ticker_symbol,
+                             "Last available": None, "Previous close": None,
+                             "Change %": None, "Data source status": "Unavailable"})
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-        remove_name = st.selectbox(
-            "Remove item", ["—"] + st.session_state.watchlist, key="watch_remove"
-        )
+        remove_name = st.selectbox("Remove instrument", ["—"] + st.session_state.watchlist)
         if st.button("Remove selected") and remove_name != "—":
             st.session_state.watchlist.remove(remove_name)
             st.rerun()
 
-    # -------------------- Stock Analysis --------------------
+    # ------------------------ Stock Analysis ------------------------
     elif page == "Stock Analysis":
-        st.subheader(f"Technical analysis • {selected_label}")
-        st.caption("Indicators are calculated from daily historical candles.")
-        metric_cols = st.columns(4)
-        for col, label, key in [
-            (metric_cols[0], "SMA 20", "SMA20"),
-            (metric_cols[1], "SMA 50", "SMA50"),
-            (metric_cols[2], "EMA 20", "EMA20"),
-            (metric_cols[3], "RSI 14", "RSI14"),
-        ]:
+        st.subheader(f"Technical analysis · {selected_label}")
+        st.caption("Indicators below are calculated from daily historical candles.")
+        cols = st.columns(4)
+        for col, label, key in zip(
+            cols, ["SMA 20", "SMA 50", "EMA 20", "RSI 14"],
+            ["SMA20", "SMA50", "EMA20", "RSI14"],
+        ):
             val = latest[key]
             col.metric(label, f"{val:.2f}" if pd.notna(val) else "N/A")
 
         rsi_fig = go.Figure()
         rsi_fig.add_trace(go.Scatter(
             x=daily_indicators.index, y=daily_indicators["RSI14"],
-            name="RSI 14", line=dict(color="#a78bfa", width=2)
+            name="RSI 14", line=dict(color="#a78bfa", width=2),
         ))
-        rsi_fig.add_hline(y=70, line_dash="dash", line_color="#ef6464")
-        rsi_fig.add_hline(y=30, line_dash="dash", line_color="#22c58b")
+        rsi_fig.add_hline(y=70, line_dash="dash", line_color="#ff647c")
+        rsi_fig.add_hline(y=30, line_dash="dash", line_color="#19c991")
         rsi_fig.update_layout(
-            template="plotly_dark", height=300, yaxis=dict(range=[0, 100]),
-            paper_bgcolor="#101f33", plot_bgcolor="#101f33",
+            template="plotly_dark", height=280, yaxis=dict(range=[0, 100]),
+            paper_bgcolor="#0d1d30", plot_bgcolor="#0d1d30",
         )
         st.plotly_chart(rsi_fig, use_container_width=True)
 
         macd_fig = go.Figure()
-        macd_fig.add_trace(go.Scatter(
-            x=daily_indicators.index, y=daily_indicators["MACD"], name="MACD"
-        ))
-        macd_fig.add_trace(go.Scatter(
-            x=daily_indicators.index, y=daily_indicators["MACD_SIGNAL"], name="Signal"
-        ))
+        macd_fig.add_trace(go.Scatter(x=daily_indicators.index, y=daily_indicators["MACD"], name="MACD"))
+        macd_fig.add_trace(go.Scatter(x=daily_indicators.index, y=daily_indicators["MACD_SIGNAL"], name="Signal"))
+        macd_fig.add_trace(go.Bar(x=daily_indicators.index, y=daily_indicators["MACD_HIST"], name="Histogram"))
         macd_fig.update_layout(
-            template="plotly_dark", height=300,
-            paper_bgcolor="#101f33", plot_bgcolor="#101f33",
+            template="plotly_dark", height=280,
+            paper_bgcolor="#0d1d30", plot_bgcolor="#0d1d30",
         )
         st.plotly_chart(macd_fig, use_container_width=True)
         st.subheader("Recent indicator values")
         st.dataframe(
-            daily_indicators[["Close", "SMA20", "SMA50", "EMA20", "RSI14", "MACD", "MACD_SIGNAL"]].tail(20),
+            daily_indicators[["Close", "SMA20", "SMA50", "EMA20", "RSI14", "MACD", "MACD_SIGNAL"]].tail(25),
             use_container_width=True,
         )
 
-    # -------------------- Virtual Portfolio --------------------
+    # ------------------------ Virtual Portfolio ------------------------
     elif page == "Virtual Portfolio":
         st.subheader("Virtual portfolio")
         st.info("Practice-only tracker. It does not connect to a broker or place real orders.")
         with st.form("add_virtual_holding"):
-            hold_name = st.selectbox("Instrument", list(SYMBOLS.keys()))
-            quantity = st.number_input("Virtual quantity", min_value=0.0, value=1.0, step=1.0)
-            average_price = st.number_input("Your practice average price (₹)", min_value=0.0, value=0.0, step=1.0)
+            portfolio_market = st.selectbox("Instrument market", ["INDIA", "USA"])
+            portfolio_map = INDIA_SYMBOLS if portfolio_market == "INDIA" else US_SYMBOLS
+            hold_name = st.selectbox("Instrument", list(portfolio_map.keys()))
+            quantity = st.number_input("Practice quantity", min_value=0.0, value=1.0, step=1.0)
+            avg_price = st.number_input("Practice average price", min_value=0.0, value=0.0, step=1.0)
             submitted = st.form_submit_button("Add virtual holding")
         if submitted:
-            if quantity > 0 and average_price > 0:
+            if quantity > 0 and avg_price > 0:
                 st.session_state.paper_holdings.append({
-                    "name": hold_name,
-                    "quantity": float(quantity),
-                    "average_price": float(average_price),
+                    "name": hold_name, "market": portfolio_market,
+                    "symbol": portfolio_map[hold_name],
+                    "quantity": float(quantity), "average_price": float(avg_price),
                 })
-                st.success("Virtual holding added to this browser session.")
+                st.success("Virtual holding added for this session.")
                 st.rerun()
             else:
-                st.warning("Enter a quantity and average price greater than zero.")
+                st.warning("Enter quantity and average price above zero.")
 
         if st.session_state.paper_holdings:
-            portfolio_rows = []
+            rows = []
             total_value = 0.0
             total_cost = 0.0
             for holding in st.session_state.paper_holdings:
                 try:
-                    quote = fetch_market_data(SYMBOLS[holding["name"]])
+                    quote = fetch_market_data(holding["symbol"])
                     ltp = quote["price"]
                     value = ltp * holding["quantity"]
                     cost = holding["average_price"] * holding["quantity"]
                     pnl = value - cost
                     total_value += value
                     total_cost += cost
-                    portfolio_rows.append({
-                        "Instrument": holding["name"],
-                        "Qty": holding["quantity"],
-                        "Practice average": holding["average_price"],
-                        "Last available price": round(ltp, 2),
-                        "Virtual value": round(value, 2),
+                    rows.append({
+                        "Instrument": holding["name"], "Market": holding["market"],
+                        "Qty": holding["quantity"], "Average": holding["average_price"],
+                        "Last available": round(ltp, 2), "Virtual value": round(value, 2),
                         "Virtual P/L": round(pnl, 2),
                     })
                 except Exception:
-                    portfolio_rows.append({
-                        "Instrument": holding["name"],
-                        "Qty": holding["quantity"],
-                        "Practice average": holding["average_price"],
-                        "Last available price": None,
-                        "Virtual value": None,
-                        "Virtual P/L": None,
-                    })
+                    rows.append({"Instrument": holding["name"], "Market": holding["market"],
+                                 "Qty": holding["quantity"], "Average": holding["average_price"],
+                                 "Last available": None, "Virtual value": None, "Virtual P/L": None})
             a, b, c = st.columns(3)
-            a.metric("Virtual value", money(total_value))
-            b.metric("Practice cost", money(total_cost))
-            bdelta = total_value - total_cost
-            c.metric("Virtual P/L", money(bdelta), f"{(bdelta / total_cost * 100):+.2f}%" if total_cost else None)
-            st.dataframe(pd.DataFrame(portfolio_rows), use_container_width=True, hide_index=True)
+            a.metric("Virtual value (mixed currencies)", f"{total_value:,.2f}")
+            b.metric("Practice cost (mixed currencies)", f"{total_cost:,.2f}")
+            c.metric("Virtual P/L (mixed currencies)", f"{total_value-total_cost:+,.2f}")
+            st.caption("Do not combine INR and USD values as a single financial total; rows retain their original market currency.")
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
             if st.button("Clear virtual portfolio"):
                 st.session_state.paper_holdings = []
                 st.rerun()
         else:
             st.write("No virtual holdings added yet.")
 
-    # -------------------- Assistant --------------------
+    # ------------------------ Assistant ------------------------
     elif page == "TAPINU Assistant":
         st.subheader("TAPINU Assistant")
-        st.caption("Rule-based help using the selected instrument's current app data. Not a generative AI service.")
+        st.caption("Rule-based helper using the selected symbol's data in this app.")
         for message in st.session_state.chat_history:
             with st.chat_message(message["role"]):
                 st.write(message["content"])
@@ -562,35 +505,35 @@ try:
         if question:
             st.session_state.chat_history.append({"role": "user", "content": question})
             q = question.lower()
-            if "price" in q or "விலை" in q:
-                answer = f"{selected_label}: last available price is {money(price)}. Previous close: {money(previous_close)}. Data label: {market_data['source']}."
+            if "price" in q:
+                answer = f"{selected_label}: last available price is {currency(market, price)}. Previous close: {currency(market, previous_close)}. {data['source']}."
             elif "rsi" in q:
-                answer = f"RSI 14 is {latest['RSI14']:.2f}." if pd.notna(latest["RSI14"]) else "RSI is unavailable because more history is needed."
+                answer = f"RSI 14 is {latest['RSI14']:.2f}." if pd.notna(latest["RSI14"]) else "RSI is unavailable."
             elif "macd" in q:
                 answer = f"MACD is {latest['MACD']:.3f}; signal line is {latest['MACD_SIGNAL']:.3f}."
             elif "ema" in q or "sma" in q:
-                answer = f"EMA20: {latest['EMA20']:.2f}; SMA20: {latest['SMA20']:.2f}." 
-            elif "buy" in q or "sell" in q or "signal" in q:
-                answer = f"Current indicator summary: {signal}. {confirmations}/3 checks aligned. {signal_reason} This is not a recommendation or guarantee."
+                answer = f"EMA20: {latest['EMA20']:.2f}; SMA20: {latest['SMA20']:.2f}."
+            elif any(word in q for word in ["buy", "sell", "signal"]):
+                answer = f"Current technical bias: {signal}. {confirmations}/3 checks aligned. {reason} This is not a recommendation."
             else:
-                answer = "I can explain this app's available price, previous close, RSI 14, EMA 20, SMA 20 and MACD. Try asking one of those."
+                answer = "I can explain the displayed price, RSI, EMA, SMA and MACD. Try asking about one of these."
             st.session_state.chat_history.append({"role": "assistant", "content": answer})
             st.rerun()
 
 except Exception as exc:
-    st.error("Market data could not be loaded.")
-    st.warning("No random or hardcoded price is displayed. Check the ticker or try again later.")
+    st.error(f"Could not load market data for {symbol}.")
+    st.warning("No random or hardcoded price is shown. Check the ticker or try again later.")
     st.code(str(exc))
 
-# -------------------- Footer / refresh --------------------
+# ---------------------------- Footer ----------------------------
 st.divider()
-refresh_col, note_col = st.columns([1, 3])
-with refresh_col:
+left, right = st.columns([1, 3])
+with left:
     if st.button("↻ Refresh market data", type="primary", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
-with note_col:
+with right:
     st.caption(
-        "TAPINU PRO • Read-only educational dashboard • "
-        "Yahoo Finance data can be delayed, incomplete or unavailable."
+        "TAPINU PRO · Read-only educational dashboard · Yahoo Finance data may be delayed, "
+        "incomplete or unavailable. Page refresh does not guarantee a new market tick."
     )
